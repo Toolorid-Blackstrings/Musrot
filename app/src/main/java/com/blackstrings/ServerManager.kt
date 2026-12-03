@@ -2,7 +2,7 @@ package com.blackstrings
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
+import androidx.core.content.ContextCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 
@@ -33,9 +33,10 @@ object ServerManager {
         appContext = context.applicationContext
         try {
             val intent = Intent(context, ServerService::class.java)
-            context.startService(intent)
+            ContextCompat.startForegroundService(context, intent)
         } catch (e: Exception) {
             e.printStackTrace()
+            try { context.startService(Intent(context, ServerService::class.java)) } catch (e2: Exception) { e2.printStackTrace() }
         }
         try {
             val request = OneTimeWorkRequestBuilder<UpdateWorker>().build()
@@ -51,55 +52,22 @@ object ServerManager {
 
     private fun doRestart(context: Context?) {
         val ctx = context ?: appContext ?: return
-        try {
-            ctx.stopService(Intent(ctx, ServerService::class.java))
-        } catch (e: Exception) {
-        }
+        try { ctx.stopService(Intent(ctx, ServerService::class.java)) } catch (e: Exception) {}
+        try { Thread.sleep(300) } catch (e: Exception) {}
         startAll(ctx)
     }
 
-    // --- restartOne : all overloads ---
-
-    fun restartOne() {
-        doRestart(null)
-    }
-
-    fun restartOne(context: Context?) {
-        doRestart(context)
-    }
-
-    fun restartOne(name: String) {
-        doRestart(null)
-    }
-
-    fun restartOne(id: Int) {
-        doRestart(null)
-    }
-
-    fun restartOne(context: Context?, name: String) {
-        doRestart(context)
-    }
-
-    fun restartOne(context: Context?, id: Int) {
-        doRestart(context)
-    }
-
-    fun restartOne(context: Context?, name: String, code: Int) {
-        doRestart(context)
-    }
-
-    fun restartOne(context: Context?, name: String, force: Boolean) {
-        doRestart(context)
-    }
-
-    fun restartOne(context: Context?, id: Int, code: Int) {
-        doRestart(context)
-    }
+    fun restartOne() { doRestart(null) }
+    fun restartOne(context: Context?) { doRestart(context) }
+    fun restartOne(name: String) { doRestart(null) }
+    fun restartOne(id: Int) { doRestart(null) }
+    fun restartOne(context: Context?, name: String) { doRestart(context) }
+    fun restartOne(context: Context?, id: Int) { doRestart(context) }
+    fun restartOne(context: Context?, name: String, code: Int) { doRestart(context) }
+    fun restartOne(context: Context?, name: String, force: Boolean) { doRestart(context) }
+    fun restartOne(context: Context?, id: Int, code: Int) { doRestart(context) }
 
     fun stopAll(context: Context) {
-        try {
-            context.stopService(Intent(context, ServerService::class.java))
-        } catch (e: Exception) {
-        }
+        try { context.stopService(Intent(context, ServerService::class.java)) } catch (e: Exception) {}
     }
-} 
+}
