@@ -4,14 +4,13 @@
 
 const express = require("express");
 const app = express();
-const PORT = 5001;
 
+const PORT = process.env.PORT || 5001;
 app.use((req,res,next)=>{
   res.header("Access-Control-Allow-Origin","*");
   if(req.method==="OPTIONS") return res.sendStatus(200);
   next();
 });
-
 app.get("/",(req,res)=>res.json({ok:true,app:"BlackStrings YT SEARCH FIXED",port:5001}));
 
 // --- Method 1: Innertube API - Most Reliable ---
