@@ -17,7 +17,6 @@ class ServerService : Service() {
     private val processes = mutableListOf<Process>()
     @Volatile private var running = false
 
-    // Your real servers - no change
     private val servers = listOf(
         "server_3000.js" to 3000,
         "server_4000.js" to 4000,
@@ -26,7 +25,6 @@ class ServerService : Service() {
         "server_7000.js" to 7000
     )
 
-    // Node for Android ARM64 - works on all new phones
     private val NODE_URL = "https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-arm64.tar.gz"
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -44,7 +42,7 @@ class ServerService : Service() {
         }
         val notif: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("BlackStrings")
-            .setContentText("Starting Node servers...")
+            .setContentText("Node servers running")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
@@ -64,39 +62,28 @@ class ServerService : Service() {
         if (!dir.exists()) dir.mkdirs()
         val nodeFile = File(dir, "node")
 
-        // STEP 1 - Download Node if not there (only first time)
+        // 1. Download Node once, no PC needed
         if (!nodeFile.exists() || nodeFile.length() < 1000000) {
             try {
-                android.util.Log.i("ServerService", "Downloading Node...")
                 val tmpGz = File(dir, "node.tar.gz")
                 URL(NODE_URL).openStream().use { input ->
                     FileOutputStream(tmpGz).use { out -> input.copyTo(out) }
                 }
-                // Extract only bin/node from tar.gz
                 extractNodeBinary(tmpGz, nodeFile)
                 tmpGz.delete()
                 Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
-                android.util.Log.i("ServerService", "Node ready: ${nodeFile.length()}")
-            } catch (e: Exception) {
-                e.printStackTrace()
-                android.util.Log.e("ServerService", "Node download failed: ${e.message}")
-                return
-            }
+            } catch (e: Exception) { e.printStackTrace(); return }
         }
 
-        // STEP 2 - Run all 5 real servers
+        // 2. Run your REAL servers - CORRECT PATH from UpdateWorker
         for ((jsName, port) in servers) {
             try {
-                // Your server files come from UpdateWorker -> files/html/
-                // Fallback to files/servers/ if you put them there
-                val fromUpdate = File(filesDir, "html/$jsName")
-                val jsFile = File(dir, jsName)
-                if (fromUpdate.exists()) fromUpdate.copyTo(jsFile, overwrite = true)
-                if (!jsFile.exists()) {
-                    android.util.Log.e("ServerService", "Missing $jsName, skip $port")
+                // UpdateWorker saves to filesDir/server_3000.js - NOT html/
+                val jsFile = File(filesDir, jsName)
+                if (!jsFile.exists() || jsFile.length() == 0L) {
+                    android.util.Log.e("ServerService", "Missing $jsName in filesDir, skip $port")
                     continue
                 }
-
                 val pb = ProcessBuilder(nodeFile.absolutePath, jsFile.absolutePath)
                 pb.directory(dir)
                 pb.environment()["PORT"] = port.toString()
@@ -110,7 +97,6 @@ class ServerService : Service() {
         }
     }
 
-    // Simple TAR.GZ extractor - only extracts bin/node
     private fun extractNodeBinary(tarGz: File, outNode: File) {
         GZIPInputStream(FileInputStream(tarGz)).use { gz ->
             val buf = ByteArray(512)
@@ -138,13 +124,11 @@ class ServerService : Service() {
                                 out.write(data, 0, n)
                                 remaining -= n
                             }
-                            // skip padding to 512
                             val pad = (512 - (size % 512)) % 512
                             if (pad > 0) gz.skip(pad)
                         }
                         return
                     } else {
-                        // skip file data
                         var remaining = size + (512 - (size % 512)) % 512
                         while (remaining > 0) {
                             val skipped = gz.skip(remaining)
