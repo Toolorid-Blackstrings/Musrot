@@ -5,23 +5,40 @@
     ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
     mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib" /tmp/termux-node
 
-    echo "=== 1. Get Termux Node .deb URL ==="
-    curl -fL "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o /tmp/Packages
+    echo "=== 1. Try to download Node .deb (try 3 versions) ==="
+    for VER in "26.13.1" "24.11.0" "22.14.0"; do
+      URL="https://packages.termux.dev/apt/termux-main/pool/main/n/nodejs/nodejs_${VER}_aarch64.deb"
+      echo "Trying: $URL"
+      if curl -fL "$URL" -o /tmp/nodejs.deb; then
+        echo "SUCCESS with $VER"
+        break
+      else
+        echo "Failed $VER, trying next..."
+        rm -f /tmp/nodejs.deb
+      fi
+    done
 
-    # FIXED: Use awk to find Filename, not grep -A2
-    NODE_DEB=$(awk '/^Package: nodejs$/{found=1} found && /^Filename:/{print $2; exit} found && /^$/{found=0}' /tmp/Packages)
-    echo "Found: $NODE_DEB"
-
-    if [ -z "$NODE_DEB" ]; then
-      echo "FAILED to find nodejs, trying fallback..."
-      NODE_DEB="pool/main/n/nodejs/nodejs_26.13.1_aarch64.deb"
-      echo "Fallback: $NODE_DEB"
+    if [ ! -f /tmp/nodejs.deb ]; then
+      echo "ALL FAILED - Trying Packages method with python..."
+      curl -fL "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o /tmp/Packages
+      NODE_DEB=$(python3 -c "
+      found=False
+      for line in open('/tmp/Packages', errors='ignore'):
+          if line.startswith('Package: nodejs'):
+              found=True
+          if found and line.startswith('Filename:'):
+              print(line.split()[1])
+              break
+          if found and line.strip()=='':
+              found=False
+      ")
+      echo "Python found: $NODE_DEB"
+      curl -fL "https://packages.termux.dev/apt/termux-main/$NODE_DEB" -o /tmp/nodejs.deb
     fi
 
-    curl -fL "https://packages.termux.dev/apt/termux-main/$NODE_DEB" -o /tmp/nodejs.deb
     ls -lh /tmp/nodejs.deb
 
-    echo "=== 2. Extract node binary + libs ==="
+    echo "=== 2. Extract ==="
     cd /tmp/termux-node
     ar x /tmp/nodejs.deb
     tar -xf data.tar.xz
@@ -29,24 +46,19 @@
     chmod 755 "$ASSETS/node"
     cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" || true
     ls -lh "$ASSETS/node"
-    ls -lh "$ASSETS/termux-lib/" | head -20
     file "$ASSETS/node"
 
-    echo "=== 3. Download yt-dlp ==="
+    echo "=== 3. yt-dlp ==="
     curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" -o "$ASSETS/yt-dlp"
     chmod 755 "$ASSETS/yt-dlp"
     cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
-    chmod 755 "$ASSETS/bin/yt-dlp"
 
-    echo "=== 4. Pack 【entity-Express¦canonical_name=Express】 ==="
+    echo "=== 4. Express ==="
     rm -rf /tmp/blackstrings-bundle
     mkdir -p /tmp/blackstrings-bundle
     cd /tmp/blackstrings-bundle
     npm init -y >/dev/null
-    npm install --omit=dev 【entity-express¦canonical_name=Express】@4.19.2
+    npm install --omit=dev express@4.19.2
     tar -czf "$ASSETS/node_modules.tar.gz" node_modules
     cd "$GITHUB_WORKSPACE"
-
-    echo "=== CHECK ==="
-    ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/node_modules.tar.gz"
     ls -lh "$ASSETS"/server_*.js
