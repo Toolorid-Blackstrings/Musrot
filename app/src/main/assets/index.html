@@ -1181,7 +1181,7 @@
           document.getElementById('nextBtnLabel').textContent = 'Saving...';
   
           await saveProfileToIndexedDB(user);
-          window.location.replace('player.html');
+          window.location.href = 'file:///android_asset/player.html';
         }
       }
   
@@ -1227,7 +1227,7 @@
       window.addEventListener('DOMContentLoaded', async () => {
         const existing = await getSavedProfile();
         if (existing) {
-          window.location.replace('index.html');
+          window.location.href = 'file:///android_asset/player.html';
           return;
         }
         const nameInput = document.getElementById('name');
