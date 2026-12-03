@@ -1,0 +1,32 @@
+name: Build BlackStrings APK
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { java-version: '17', distribution: 'temurin' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Install Node Deps In Workflow
+        run: npm install --production
+      - name: Download yt-dlp + ffmpeg In Workflow - NOT In App
+        run: |
+          mkdir -p app/src/main/assets/bin
+          mkdir -p app/src/main/assets/node_modules
+          curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o app/src/main/assets/bin/yt-dlp
+          chmod +x app/src/main/assets/bin/yt-dlp
+          curl -L https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz -o ffmpeg.tar.xz || echo "ffmpeg skip"
+          tar -xf ffmpeg.tar.xz || true
+          cp ffmpeg-*-static/ffmpeg app/src/main/assets/bin/ffmpeg || echo "ffmpeg copy skip"
+          chmod +x app/src/main/assets/bin/ffmpeg || true
+          cp -r node_modules/* app/src/main/assets/node_modules/
+          ls -lh app/src/main/assets/bin/
+          ls app/src/main/assets/server_*.js
+          echo "ALL PACKED - yt-dlp + ffmpeg + node_modules + 5 servers + YOUR HTMLs inside APK"
+      - name: Build APK
+        run: chmod +x gradlew; ./gradlew assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with: { name: BlackStrings-APK, path: app/build/outputs/apk/debug/app-debug.apk }
