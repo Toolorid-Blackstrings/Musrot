@@ -1,24 +1,95 @@
-      - name: Download Android Node - Termux Build - NOT Official Node
+name: Build BlackStrings APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Download Android ARM64 runtime and dependencies
+        shell: bash
         run: |
-          mkdir -p app/src/main/assets
-          mkdir -p /tmp/termux
-          cd /tmp/termux
-          # Get latest Termux nodejs package list
-          curl -L -o Packages https://packages.termux.dev/apt/termux-main/aarch64/Packages
-          # Find nodejs .deb filename
-          NODE_DEB=$(grep -A2 "^Package: nodejs$" Packages | grep Filename | cut -d' ' -f2 | head -1)
-          echo "Node DEB: $NODE_DEB"
-          curl -L -o nodejs.deb "https://packages.termux.dev/apt/termux-main/aarch64/$NODE_DEB"
-          # Extract .deb - it's ar archive with data.tar.xz
-          ar x nodejs.deb
-          tar -xf data.tar.xz
-          # Termux path: data/data/com.termux/files/usr/bin/node
-          find . -name "node" -type f | head
-          cp data/data/com.termux/files/usr/bin/node $GITHUB_WORKSPACE/app/src/main/assets/node
-          # ALSO copy Termux libs - Node needs them
-          mkdir -p $GITHUB_WORKSPACE/app/src/main/assets/termux-lib
-          cp data/data/com.termux/files/usr/lib/libnode.so* $GITHUB_WORKSPACE/app/src/main/assets/termux-lib/ || true
-          cp data/data/com.termux/files/usr/lib/lib*.so* $GITHUB_WORKSPACE/app/src/main/assets/termux-lib/ || true
-          chmod +x $GITHUB_WORKSPACE/app/src/main/assets/node
-          ls -lh $GITHUB_WORKSPACE/app/src/main/assets/node
-          ls -lh $GITHUB_WORKSPACE/app/src/main/assets/termux-lib/ | head -20
+          set -euo pipefail
+
+          ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
+          mkdir -p "$ASSETS/bin" "$ASSETS"
+
+          echo "Downloading Android ARM64 standalone Node runtime..."
+          curl -fL \
+            "https://github.com/Toolorid-Blackstrings/Musrot/releases/latest/download/node" \
+            -o "$ASSETS/node"
+          chmod 755 "$ASSETS/node"
+
+          echo "Downloading yt-dlp Android AARCH64 standalone..."
+          curl -fL \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" \
+            -o "$ASSETS/yt-dlp"
+          chmod 755 "$ASSETS/yt-dlp"
+          cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
+          chmod 755 "$ASSETS/bin/yt-dlp"
+
+          echo "Downloading ffmpeg ARM64 static..."
+          curl -fL \
+            "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz" \
+            -o /tmp/ffmpeg.tar.xz
+          tar -xf /tmp/ffmpeg.tar.xz -C /tmp
+          cp /tmp/ffmpeg-*-static/ffmpeg "$ASSETS/bin/ffmpeg"
+          chmod 755 "$ASSETS/bin/ffmpeg"
+
+          echo "Packing Express dependencies..."
+          rm -rf /tmp/blackstrings-bundle
+          mkdir -p /tmp/blackstrings-bundle
+          cd /tmp/blackstrings-bundle
+
+          npm init -y >/dev/null
+          npm install --omit=dev express@4.19.2
+
+          tar -czf "$ASSETS/node_modules.tar.gz" node_modules
+
+          cd "$GITHUB_WORKSPACE"
+
+          echo "=== Downloaded assets ==="
+          ls -lh \
+            "$ASSETS/node" \
+            "$ASSETS/yt-dlp" \
+            "$ASSETS/bin/yt-dlp" \
+            "$ASSETS/bin/ffmpeg" \
+            "$ASSETS/node_modules.tar.gz"
+
+          file "$ASSETS/node" \
+            "$ASSETS/yt-dlp" \
+            "$ASSETS/bin/ffmpeg"
+
+          echo "=== Server JavaScript ==="
+          ls -lh "$ASSETS"/server_*.js
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackStrings-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
