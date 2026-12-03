@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import java.io.*
-import java.net.URL
 import java.util.zip.GZIPInputStream
 
 class ServerService : Service() {
@@ -24,8 +23,6 @@ class ServerService : Service() {
         "server_5001.js" to 5001,
         "server_7000.js" to 7000
     )
-
-    private val NODE_URL = "https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-arm64.tar.gz"
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -52,52 +49,76 @@ class ServerService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
         if (!running) {
             running = true
-            Thread { try { startAllNodeServers() } catch (e: Exception) { e.printStackTrace() } }.start()
+            Thread { try { startAll() } catch (e: Exception) { e.printStackTrace() } }.start()
         }
         return START_STICKY
     }
 
-    private fun startAllNodeServers() {
-        val dir = File(filesDir, "servers")
-        if (!dir.exists()) dir.mkdirs()
-        val nodeFile = File(dir, "node")
+    private fun copyAsset(name: String, out: File) {
+        if (out.exists() && out.length() > 100000) return
+        try {
+            assets.open(name).use { input ->
+                FileOutputStream(out).use { output -> input.copyTo(output) }
+            }
+        } catch (e: Exception) { e.printStackTrace() }
+    }
 
-        // 1. Download Node once, no PC needed
-        if (!nodeFile.exists() || nodeFile.length() < 1000000) {
+    private fun startAll() {
+        val binDir = File(filesDir, "servers")
+        if (!binDir.exists()) binDir.mkdirs()
+
+        // 1. NODE - from assets (packed by Workflow)
+        val nodeFile = File(binDir, "node")
+        copyAsset("node", nodeFile)
+        try { Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor() } catch (e: Exception) {}
+
+        // 2. YT-DLP - from assets (packed by Workflow)
+        val ytdlpFile = File(binDir, "yt-dlp")
+        copyAsset("yt-dlp", ytdlpFile)
+        try { Runtime.getRuntime().exec(arrayOf("chmod", "755", ytdlpFile.absolutePath)).waitFor() } catch (e: Exception) {}
+
+        // 3. NODE_MODULES / EXPRESS - from assets (packed by Workflow)
+        val nmDir = File(filesDir, "node_modules")
+        val expressCheck = File(nmDir, "express/package.json")
+        if (!expressCheck.exists()) {
             try {
-                val tmpGz = File(dir, "node.tar.gz")
-                URL(NODE_URL).openStream().use { input ->
-                    FileOutputStream(tmpGz).use { out -> input.copyTo(out) }
+                val tmp = File(filesDir, "node_modules.tar.gz")
+                copyAsset("node_modules.tar.gz", tmp)
+                if (tmp.exists() && tmp.length() > 1000) {
+                    extractTarGz(tmp, filesDir)
+                    tmp.delete()
                 }
-                extractNodeBinary(tmpGz, nodeFile)
-                tmpGz.delete()
-                Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
-            } catch (e: Exception) { e.printStackTrace(); return }
+            } catch (e: Exception) { e.printStackTrace() }
         }
 
-        // 2. Run your REAL servers - CORRECT PATH from UpdateWorker
+        android.util.Log.i("ServerService", "Node exists=${nodeFile.exists()} size=${nodeFile.length()} yt-dlp exists=${ytdlpFile.exists()} express exists=${expressCheck.exists()}")
+
+        // 4. RUN ALL 5 ORIGINAL SERVERS - NO CHANGE TO SERVER CODE
         for ((jsName, port) in servers) {
             try {
-                // UpdateWorker saves to filesDir/server_3000.js - NOT html/
+                // UpdateWorker saves to filesDir/server_3000.js
                 val jsFile = File(filesDir, jsName)
                 if (!jsFile.exists() || jsFile.length() == 0L) {
-                    android.util.Log.e("ServerService", "Missing $jsName in filesDir, skip $port")
+                    android.util.Log.e("ServerService", "MISSING $jsName in filesDir, skip $port - UpdateWorker not downloaded yet")
                     continue
                 }
                 val pb = ProcessBuilder(nodeFile.absolutePath, jsFile.absolutePath)
-                pb.directory(dir)
+                // IMPORTANT: directory = filesDir so Node finds filesDir/node_modules/express
+                pb.directory(filesDir)
                 pb.environment()["PORT"] = port.toString()
                 pb.environment()["NODE_ENV"] = "production"
+                // IMPORTANT: yt-dlp in PATH so exec("yt-dlp ...") works
+                pb.environment()["PATH"] = binDir.absolutePath + ":/system/bin:/vendor/bin:/system/xbin"
                 pb.redirectErrorStream(true)
-                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(File(dir, "$jsName.log")))
+                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(File(binDir, "$jsName.log")))
                 val proc = pb.start()
                 synchronized(processes) { processes.add(proc) }
-                android.util.Log.i("ServerService", "Node $jsName on $port started")
+                android.util.Log.i("ServerService", "STARTED $jsName on $port")
             } catch (e: Exception) { e.printStackTrace() }
         }
     }
 
-    private fun extractNodeBinary(tarGz: File, outNode: File) {
+    private fun extractTarGz(tarGz: File, dest: File) {
         GZIPInputStream(FileInputStream(tarGz)).use { gz ->
             val buf = ByteArray(512)
             while (true) {
@@ -109,32 +130,34 @@ class ServerService : Service() {
                 }
                 if (buf.all { it == 0.toByte() }) break
                 val name = String(buf, 0, 100).trimEnd('\u0000')
+                val prefix = String(buf, 345, 155).trimEnd('\u0000')
+                val fullName = if (prefix.isNotEmpty()) "$prefix/$name" else name
                 val sizeStr = String(buf, 124, 12).trimEnd('\u0000').trim()
                 val size = if (sizeStr.isEmpty()) 0L else sizeStr.toLong(8)
                 val type = buf[156]
+                val outFile = File(dest, fullName)
+                if (type == '5'.code.toByte()) { outFile.mkdirs(); continue }
                 if (type == '0'.code.toByte() || type == 0.toByte()) {
-                    if (name.endsWith("bin/node")) {
-                        FileOutputStream(outNode).use { out ->
-                            var remaining = size
-                            val data = ByteArray(8192)
-                            while (remaining > 0) {
-                                val toRead = minOf(data.size.toLong(), remaining).toInt()
-                                val n = gz.read(data, 0, toRead)
-                                if (n == -1) break
-                                out.write(data, 0, n)
-                                remaining -= n
-                            }
-                            val pad = (512 - (size % 512)) % 512
-                            if (pad > 0) gz.skip(pad)
-                        }
-                        return
-                    } else {
-                        var remaining = size + (512 - (size % 512)) % 512
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { out ->
+                        var remaining = size
+                        val data = ByteArray(8192)
                         while (remaining > 0) {
-                            val skipped = gz.skip(remaining)
-                            if (skipped <= 0) break
-                            remaining -= skipped
+                            val toRead = minOf(data.size.toLong(), remaining).toInt()
+                            val n = gz.read(data, 0, toRead)
+                            if (n == -1) break
+                            out.write(data, 0, n)
+                            remaining -= n
                         }
+                        val pad = (512 - (size % 512)) % 512
+                        if (pad > 0) gz.skip(pad)
+                    }
+                } else {
+                    var remaining = size + (512 - (size % 512)) % 512
+                    while (remaining > 0) {
+                        val skipped = gz.skip(remaining)
+                        if (skipped <= 0) break
+                        remaining -= skipped
                     }
                 }
             }
