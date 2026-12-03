@@ -1,87 +1,52 @@
-name: Build BlackStrings APK
+- name: Download Node 26v + Libs ONLINE from Termux
+  shell: bash
+  run: |
+    set -euo pipefail
+    ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
+    mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib" /tmp/termux-node
 
-on:
-  push:
-  workflow_dispatch:
+    echo "=== 1. Get Termux Node .deb URL ==="
+    curl -fL "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o /tmp/Packages
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+    # FIXED: Use awk to find Filename, not grep -A2
+    NODE_DEB=$(awk '/^Package: nodejs$/{found=1} found && /^Filename:/{print $2; exit} found && /^$/{found=0}' /tmp/Packages)
+    echo "Found: $NODE_DEB"
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    if [ -z "$NODE_DEB" ]; then
+      echo "FAILED to find nodejs, trying fallback..."
+      NODE_DEB="pool/main/n/nodejs/nodejs_26.13.1_aarch64.deb"
+      echo "Fallback: $NODE_DEB"
+    fi
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: "17"
-          distribution: "temurin"
+    curl -fL "https://packages.termux.dev/apt/termux-main/$NODE_DEB" -o /tmp/nodejs.deb
+    ls -lh /tmp/nodejs.deb
 
-      - name: Setup Node 20 for bundling
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
+    echo "=== 2. Extract node binary + libs ==="
+    cd /tmp/termux-node
+    ar x /tmp/nodejs.deb
+    tar -xf data.tar.xz
+    cp data/data/com.termux/files/usr/bin/node "$ASSETS/node"
+    chmod 755 "$ASSETS/node"
+    cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" || true
+    ls -lh "$ASSETS/node"
+    ls -lh "$ASSETS/termux-lib/" | head -20
+    file "$ASSETS/node"
 
-      - name: Download Node 26v + Libs ONLINE from Termux
-        shell: bash
-        run: |
-          set -euo pipefail
-          ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
-          mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib" /tmp/termux-node
+    echo "=== 3. Download yt-dlp ==="
+    curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" -o "$ASSETS/yt-dlp"
+    chmod 755 "$ASSETS/yt-dlp"
+    cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
+    chmod 755 "$ASSETS/bin/yt-dlp"
 
-          echo "=== 1. Get Termux Node 26 .deb URL ==="
-          # Download Termux Packages list
-          curl -fL "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o /tmp/Packages
-          # Find nodejs package filename
-          NODE_DEB=$(grep -A2 "^Package: nodejs$" /tmp/Packages | grep "Filename:" | head -1 | awk '{print $2}')
-          echo "Found: $NODE_DEB"
-          curl -fL "https://packages.termux.dev/apt/termux-main/$NODE_DEB" -o /tmp/nodejs.deb
-          ls -lh /tmp/nodejs.deb
+    echo "=== 4. Pack 【entity-Express¦canonical_name=Express】 ==="
+    rm -rf /tmp/blackstrings-bundle
+    mkdir -p /tmp/blackstrings-bundle
+    cd /tmp/blackstrings-bundle
+    npm init -y >/dev/null
+    npm install --omit=dev 【entity-express¦canonical_name=Express】@4.19.2
+    tar -czf "$ASSETS/node_modules.tar.gz" node_modules
+    cd "$GITHUB_WORKSPACE"
 
-          echo "=== 2. Extract node binary + libs ==="
-          cd /tmp/termux-node
-          ar x /tmp/nodejs.deb
-          tar -xf data.tar.xz
-          # Node binary is here:
-          cp data/data/com.termux/files/usr/bin/node "$ASSETS/node"
-          chmod 755 "$ASSETS/node"
-          # All libs Node needs:
-          cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" || true
-          cp data/data/com.termux/files/usr/lib/libandroid-support.so "$ASSETS/termux-lib/" || true
-          ls -lh "$ASSETS/node"
-          ls -lh "$ASSETS/termux-lib/" | head -20
-          file "$ASSETS/node"
-
-          echo "=== 3. Download yt-dlp ==="
-          curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" -o "$ASSETS/yt-dlp"
-          chmod 755 "$ASSETS/yt-dlp"
-          cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
-          chmod 755 "$ASSETS/bin/yt-dlp"
-
-          echo "=== 4. Pack Express ==="
-          rm -rf /tmp/blackstrings-bundle
-          mkdir -p /tmp/blackstrings-bundle
-          cd /tmp/blackstrings-bundle
-          npm init -y >/dev/null
-          npm install --omit=dev express@4.19.2
-          tar -czf "$ASSETS/node_modules.tar.gz" node_modules
-          cd "$GITHUB_WORKSPACE"
-
-          echo "=== CHECK ==="
-          ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/node_modules.tar.gz"
-          ls -lh "$ASSETS"/server_*.js
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: "8.7"
-
-      - name: Build debug APK
-        run: gradle assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: BlackStrings-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+    echo "=== CHECK ==="
+    ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/node_modules.tar.gz"
+    ls -lh "$ASSETS"/server_*.js
