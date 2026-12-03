@@ -18,7 +18,7 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Setup Node 20
+      - name: Setup Node 20 for bundling
         uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -29,15 +29,22 @@ jobs:
           set -euo pipefail
 
           ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
-          mkdir -p "$ASSETS/bin" "$ASSETS"
+          mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib"
 
-          echo "Downloading Android ARM64 standalone Node runtime..."
+          echo "=== 1. Downloading Node 26v Android (from Termux) ==="
           curl -fL \
             "https://github.com/Toolorid-Blackstrings/Musrot/releases/latest/download/node" \
             -o "$ASSETS/node"
           chmod 755 "$ASSETS/node"
 
-          echo "Downloading yt-dlp Android AARCH64 standalone..."
+          echo "=== 2. Downloading termux-lib (REQUIRED for Node 26v) ==="
+          curl -fL \
+            "https://github.com/Toolorid-Blackstrings/Musrot/releases/latest/download/termux-lib.tar.gz" \
+            -o /tmp/termux-lib.tar.gz
+          tar -xzf /tmp/termux-lib.tar.gz -C "$ASSETS/termux-lib"
+          chmod 755 "$ASSETS/termux-lib"/*.so || true
+
+          echo "=== 3. Downloading yt-dlp Android AARCH64 ==="
           curl -fL \
             "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" \
             -o "$ASSETS/yt-dlp"
@@ -45,39 +52,20 @@ jobs:
           cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
           chmod 755 "$ASSETS/bin/yt-dlp"
 
-          echo "Downloading ffmpeg ARM64 static..."
-          curl -fL \
-            "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz" \
-            -o /tmp/ffmpeg.tar.xz
-          tar -xf /tmp/ffmpeg.tar.xz -C /tmp
-          cp /tmp/ffmpeg-*-static/ffmpeg "$ASSETS/bin/ffmpeg"
-          chmod 755 "$ASSETS/bin/ffmpeg"
-
-          echo "Packing Express dependencies..."
+          echo "=== 4. Packing 【entity-Express¦canonical_name=Express】 dependencies ==="
           rm -rf /tmp/blackstrings-bundle
           mkdir -p /tmp/blackstrings-bundle
           cd /tmp/blackstrings-bundle
-
           npm init -y >/dev/null
-          npm install --omit=dev express@4.19.2
-
+          npm install --omit=dev 【entity-express¦canonical_name=Express】@4.19.2
           tar -czf "$ASSETS/node_modules.tar.gz" node_modules
-
           cd "$GITHUB_WORKSPACE"
 
-          echo "=== Downloaded assets ==="
-          ls -lh \
-            "$ASSETS/node" \
-            "$ASSETS/yt-dlp" \
-            "$ASSETS/bin/yt-dlp" \
-            "$ASSETS/bin/ffmpeg" \
-            "$ASSETS/node_modules.tar.gz"
-
-          file "$ASSETS/node" \
-            "$ASSETS/yt-dlp" \
-            "$ASSETS/bin/ffmpeg"
-
-          echo "=== Server JavaScript ==="
+          echo "=== CHECK ALL ASSETS ==="
+          ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp" "$ASSETS/node_modules.tar.gz"
+          ls -lh "$ASSETS/termux-lib/"
+          file "$ASSETS/node" "$ASSETS/yt-dlp"
+          echo "=== Server JS ==="
           ls -lh "$ASSETS"/server_*.js
 
       - name: Setup Gradle
