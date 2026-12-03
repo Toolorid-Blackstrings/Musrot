@@ -55,7 +55,7 @@ class ServerService : Service() {
     }
 
     private fun copyAsset(name: String, out: File) {
-        if (out.exists() && out.length() > 100000) return
+        if (out.exists() && out.length() > 1000) return
         try {
             assets.open(name).use { input ->
                 FileOutputStream(out).use { output -> input.copyTo(output) }
@@ -67,17 +67,53 @@ class ServerService : Service() {
         val binDir = File(filesDir, "servers")
         if (!binDir.exists()) binDir.mkdirs()
 
-        // 1. NODE - from assets (packed by Workflow)
+        // 1. NODE - Termux build for Android
         val nodeFile = File(binDir, "node")
         copyAsset("node", nodeFile)
         try { Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor() } catch (e: Exception) {}
 
-        // 2. YT-DLP - from assets (packed by Workflow)
+        // 2. YT-DLP
         val ytdlpFile = File(binDir, "yt-dlp")
         copyAsset("yt-dlp", ytdlpFile)
+        // Also try bin/yt-dlp fallback
+        if (!ytdlpFile.exists() || ytdlpFile.length() < 1000) {
+            try {
+                assets.open("bin/yt-dlp").use { input ->
+                    FileOutputStream(ytdlpFile).use { o -> input.copyTo(o) }
+                }
+            } catch (e: Exception) {}
+        }
         try { Runtime.getRuntime().exec(arrayOf("chmod", "755", ytdlpFile.absolutePath)).waitFor() } catch (e: Exception) {}
 
-        // 3. NODE_MODULES / EXPRESS - from assets (packed by Workflow)
+        // 3. FFMPEG - optional
+        val ffmpegFile = File(binDir, "ffmpeg")
+        try {
+            assets.open("bin/ffmpeg").use { input ->
+                if (!ffmpegFile.exists() || ffmpegFile.length() < 1000) {
+                    FileOutputStream(ffmpegFile).use { o -> input.copyTo(o) }
+                }
+            }
+            Runtime.getRuntime().exec(arrayOf("chmod", "755", ffmpegFile.absolutePath)).waitFor()
+        } catch (e: Exception) {}
+
+        // 4. TERMUX LIBS - REQUIRED for Termux Node
+        val libDir = File(binDir, "termux-lib")
+        if (!libDir.exists()) libDir.mkdirs()
+        try {
+            val libs = assets.list("termux-lib") ?: emptyArray()
+            for (lib in libs) {
+                val out = File(libDir, lib)
+                if (!out.exists() || out.length() == 0L) {
+                    try {
+                        assets.open("termux-lib/$lib").use { input ->
+                            FileOutputStream(out).use { o -> input.copyTo(o) }
+                        }
+                    } catch (e: Exception) {}
+                }
+            }
+        } catch (e: Exception) { e.printStackTrace() }
+
+        // 5. NODE_MODULES / EXPRESS
         val nmDir = File(filesDir, "node_modules")
         val expressCheck = File(nmDir, "express/package.json")
         if (!expressCheck.exists()) {
@@ -91,24 +127,30 @@ class ServerService : Service() {
             } catch (e: Exception) { e.printStackTrace() }
         }
 
-        android.util.Log.i("ServerService", "Node exists=${nodeFile.exists()} size=${nodeFile.length()} yt-dlp exists=${ytdlpFile.exists()} express exists=${expressCheck.exists()}")
+        android.util.Log.i("ServerService", "Node=${nodeFile.exists()} size=${nodeFile.length()} ytdlp=${ytdlpFile.exists()} express=${expressCheck.exists()} libs=${libDir.listFiles()?.size}")
 
-        // 4. RUN ALL 5 ORIGINAL SERVERS - NO CHANGE TO SERVER CODE
+        // 6. RUN ALL 5 SERVERS - NO CHANGE TO SERVER CODE
         for ((jsName, port) in servers) {
             try {
-                // UpdateWorker saves to filesDir/server_3000.js
-                val jsFile = File(filesDir, jsName)
+                var jsFile = File(filesDir, jsName)
+                // FALLBACK: copy from assets if Worker didn't download
                 if (!jsFile.exists() || jsFile.length() == 0L) {
-                    android.util.Log.e("ServerService", "MISSING $jsName in filesDir, skip $port - UpdateWorker not downloaded yet")
-                    continue
+                    try {
+                        assets.open(jsName).use { input ->
+                            FileOutputStream(jsFile).use { out -> input.copyTo(out) }
+                        }
+                        android.util.Log.i("ServerService", "Copied $jsName from assets fallback")
+                    } catch (e: Exception) {
+                        android.util.Log.e("ServerService", "MISSING $jsName in filesDir AND assets, skip $port")
+                        continue
+                    }
                 }
                 val pb = ProcessBuilder(nodeFile.absolutePath, jsFile.absolutePath)
-                // IMPORTANT: directory = filesDir so Node finds filesDir/node_modules/express
                 pb.directory(filesDir)
                 pb.environment()["PORT"] = port.toString()
                 pb.environment()["NODE_ENV"] = "production"
-                // IMPORTANT: yt-dlp in PATH so exec("yt-dlp ...") works
                 pb.environment()["PATH"] = binDir.absolutePath + ":/system/bin:/vendor/bin:/system/xbin"
+                pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + binDir.absolutePath
                 pb.redirectErrorStream(true)
                 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(File(binDir, "$jsName.log")))
                 val proc = pb.start()
