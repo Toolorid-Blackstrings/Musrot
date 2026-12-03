@@ -1,68 +1,56 @@
 package com.blackstrings
 
 import android.content.Context
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
+import java.io.FileOutputStream
 import java.net.URL
 
-class UpdateWorker(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
-    override fun doWork(): Result {
+class UpdateWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val ts = System.currentTimeMillis()
-            val base = "https://raw.githubusercontent.com/Toolorid-Blackstrings/Musrot/main/app/src/main/assets/"
-            val conn = URL(base + "versions.json?t=$ts").openConnection() as HttpURLConnection
-            conn.setRequestProperty("Cache-Control", "no-cache")
-            conn.setRequestProperty("Pragma", "no-cache")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            val jsonText = conn.inputStream.bufferedReader().readText()
-            conn.disconnect()
-            val latest = JSONObject(jsonText)
-            val prefs = applicationContext.getSharedPreferences("ver", Context.MODE_PRIVATE)
+            val prefs = applicationContext.getSharedPreferences("versions", Context.MODE_PRIVATE)
+            // versions.json from assets OR from GitHub - use GitHub latest
+            val versionsUrl = "https://raw.githubusercontent.com/Toolorid-Blackstrings/Musrot/main/app/src/main/assets/versions.json"
+            val versionsText = try { URL(versionsUrl).readText() } catch (e: Exception) { "{}" }
+            val latest = org.json.JSONObject(versionsText)
 
-            // A. SERVERS
-            val servers = mapOf("server_3000" to 3000, "server_4000" to 4000, "server_4002" to 4002, "server_5001" to 5001, "server_7000" to 7000)
-            for ((key, port) in servers) {
+            val files = listOf(
+                "server_3000.js", "server_4000.js", "server_4002.js", "server_5001.js", "server_7000.js",
+                "index.html", "player.html", "search.html", "setting.html"
+            )
+            // Map html keys if your versions.json uses html_ prefix
+            for (fileName in files) {
+                val key = when (fileName) {
+                    "server_3000.js" -> "server_3000"
+                    "server_4000.js" -> "server_4000"
+                    "server_4002.js" -> "server_4002"
+                    "server_5001.js" -> "server_5001"
+                    "server_7000.js" -> "server_7000"
+                    "index.html" -> "html_index"
+                    "player.html" -> "html_player"
+                    "search.html" -> "html_search"
+                    "setting.html" -> "html_setting"
+                    else -> fileName
+                }
                 val local = prefs.getInt(key, 1)
                 val remote = latest.optInt(key, 1)
-                if (remote > local) {
-                    val out = File(applicationContext.filesDir, "$key.js")
-                    val c = URL(base + "$key.js?t=$ts").openConnection() as HttpURLConnection
-                    c.setRequestProperty("Cache-Control", "no-cache")
-                    c.inputStream.use { input -> out.outputStream().use { output -> input.copyTo(output) } }
-                    c.disconnect()
-                    if (out.exists() && out.length() > 0) {
+                val outFile = File(applicationContext.filesDir, fileName)
+                // FIX: download if remote > local OR file missing
+                if (remote > local || !outFile.exists() || outFile.length() == 0L) {
+                    try {
+                        val url = "https://raw.githubusercontent.com/Toolorid-Blackstrings/Musrot/main/app/src/main/assets/$fileName"
+                        URL(url).openStream().use { input ->
+                            FileOutputStream(outFile).use { out -> input.copyTo(out) }
+                        }
                         prefs.edit().putInt(key, remote).apply()
-                        ServerManager.restartOne(applicationContext, "$key.js", port)
-                    }
+                    } catch (e: Exception) { e.printStackTrace() }
                 }
             }
-
-            // B. HTMLs
-            val htmls = listOf("index", "search", "player", "setting")
-            val htmlDir = File(applicationContext.filesDir, "html")
-            if (!htmlDir.exists()) htmlDir.mkdirs()
-            for (name in htmls) {
-                val key = "html_$name"
-                val local = prefs.getInt(key, 1)
-                val remote = latest.optInt(key, 1)
-                if (remote > local) {
-                    val out = File(htmlDir, "$name.html")
-                    val c = URL(base + "$name.html?t=$ts").openConnection() as HttpURLConnection
-                    c.setRequestProperty("Cache-Control", "no-cache")
-                    c.inputStream.use { input -> out.outputStream().use { output -> input.copyTo(output) } }
-                    c.disconnect()
-                    if (out.exists() && out.length() > 0) {
-                        prefs.edit().putInt(key, remote).apply()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        return Result.success()
+            Result.success()
+        } catch (e: Exception) { e.printStackTrace(); Result.retry() }
     }
 }
