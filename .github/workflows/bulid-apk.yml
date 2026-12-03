@@ -23,49 +23,53 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Download Android ARM64 runtime and dependencies
+      - name: Download Node 26v + Libs ONLINE from Termux
         shell: bash
         run: |
           set -euo pipefail
-
           ASSETS="$GITHUB_WORKSPACE/app/src/main/assets"
-          mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib"
+          mkdir -p "$ASSETS/bin" "$ASSETS/termux-lib" /tmp/termux-node
 
-          echo "=== 1. Downloading Node 26v Android (from Termux) ==="
-          curl -fL \
-            "https://github.com/Toolorid-Blackstrings/Musrot/releases/latest/download/node" \
-            -o "$ASSETS/node"
+          echo "=== 1. Get Termux Node 26 .deb URL ==="
+          # Download Termux Packages list
+          curl -fL "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o /tmp/Packages
+          # Find nodejs package filename
+          NODE_DEB=$(grep -A2 "^Package: nodejs$" /tmp/Packages | grep "Filename:" | head -1 | awk '{print $2}')
+          echo "Found: $NODE_DEB"
+          curl -fL "https://packages.termux.dev/apt/termux-main/$NODE_DEB" -o /tmp/nodejs.deb
+          ls -lh /tmp/nodejs.deb
+
+          echo "=== 2. Extract node binary + libs ==="
+          cd /tmp/termux-node
+          ar x /tmp/nodejs.deb
+          tar -xf data.tar.xz
+          # Node binary is here:
+          cp data/data/com.termux/files/usr/bin/node "$ASSETS/node"
           chmod 755 "$ASSETS/node"
+          # All libs Node needs:
+          cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" || true
+          cp data/data/com.termux/files/usr/lib/libandroid-support.so "$ASSETS/termux-lib/" || true
+          ls -lh "$ASSETS/node"
+          ls -lh "$ASSETS/termux-lib/" | head -20
+          file "$ASSETS/node"
 
-          echo "=== 2. Downloading termux-lib (REQUIRED for Node 26v) ==="
-          curl -fL \
-            "https://github.com/Toolorid-Blackstrings/Musrot/releases/latest/download/termux-lib.tar.gz" \
-            -o /tmp/termux-lib.tar.gz
-          tar -xzf /tmp/termux-lib.tar.gz -C "$ASSETS/termux-lib"
-          chmod 755 "$ASSETS/termux-lib"/*.so || true
-
-          echo "=== 3. Downloading yt-dlp Android AARCH64 ==="
-          curl -fL \
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" \
-            -o "$ASSETS/yt-dlp"
+          echo "=== 3. Download yt-dlp ==="
+          curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64" -o "$ASSETS/yt-dlp"
           chmod 755 "$ASSETS/yt-dlp"
           cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
           chmod 755 "$ASSETS/bin/yt-dlp"
 
-          echo "=== 4. Packing 【entity-Express¦canonical_name=Express】 dependencies ==="
+          echo "=== 4. Pack Express ==="
           rm -rf /tmp/blackstrings-bundle
           mkdir -p /tmp/blackstrings-bundle
           cd /tmp/blackstrings-bundle
           npm init -y >/dev/null
-          npm install --omit=dev 【entity-express¦canonical_name=Express】@4.19.2
+          npm install --omit=dev express@4.19.2
           tar -czf "$ASSETS/node_modules.tar.gz" node_modules
           cd "$GITHUB_WORKSPACE"
 
-          echo "=== CHECK ALL ASSETS ==="
-          ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp" "$ASSETS/node_modules.tar.gz"
-          ls -lh "$ASSETS/termux-lib/"
-          file "$ASSETS/node" "$ASSETS/yt-dlp"
-          echo "=== Server JS ==="
+          echo "=== CHECK ==="
+          ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/node_modules.tar.gz"
           ls -lh "$ASSETS"/server_*.js
 
       - name: Setup Gradle
