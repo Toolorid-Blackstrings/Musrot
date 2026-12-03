@@ -1,0 +1,8 @@
+buildscript {
+  repositories { google(); mavenCentral() }
+  dependencies {
+    classpath 'com.android.application:8.1.0'
+    classpath 'org.jetbrains.kotlin.android:1.9.0'
+  }
+}
+allprojects { repositories { google(); mavenCentral() } }
