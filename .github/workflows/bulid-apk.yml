@@ -18,22 +18,46 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Node Deps In Workflow
-        run: npm install --production
-
-      - name: Download yt-dlp + ffmpeg In Workflow - NOT In App
+      - name: Download ALL Binaries In Workflow - Node + yt-dlp + ffmpeg ARM64
         run: |
           mkdir -p app/src/main/assets/bin
-          mkdir -p app/src/main/assets/node_modules
-          curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o app/src/main/assets/bin/yt-dlp
+          mkdir -p app/src/main/assets
+
+          # ===== 1. NODE FOR ANDROID - ARM64 - THIS WAS MISSING =====
+          echo "Downloading Node ARM64..."
+          curl -L -o /tmp/node.tar.gz https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-arm64.tar.gz
+          tar -xzf /tmp/node.tar.gz -C /tmp
+          cp /tmp/node-v20.11.0-linux-arm64/bin/node app/src/main/assets/node
+          chmod +x app/src/main/assets/node
+
+          # ===== 2. YT-DLP - STANDALONE AARCH64 - NOT PYTHON SCRIPT =====
+          echo "Downloading yt-dlp AARCH64..."
+          curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64 -o app/src/main/assets/bin/yt-dlp
           chmod +x app/src/main/assets/bin/yt-dlp
-          curl -L https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz -o ffmpeg.tar.xz || echo "ffmpeg skip"
+          # Also copy to servers folder path used by ServerService
+          cp app/src/main/assets/bin/yt-dlp app/src/main/assets/yt-dlp || true
+
+          # ===== 3. FFMPEG - ARM64 - NOT AMD64 =====
+          echo "Downloading ffmpeg ARM64..."
+          curl -L https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz -o ffmpeg.tar.xz || echo "ffmpeg download skip"
           tar -xf ffmpeg.tar.xz || true
           cp ffmpeg-*-static/ffmpeg app/src/main/assets/bin/ffmpeg || echo "ffmpeg copy skip"
           chmod +x app/src/main/assets/bin/ffmpeg || true
-          cp -r node_modules/* app/src/main/assets/node_modules/ || true
+
+          # ===== 4. EXPRESS - PACK AS ONE TAR.GZ - NOT 1000 FILES =====
+          echo "Installing express..."
+          # Install in temp folder, not in repo root
+          mkdir -p /tmp/bundle
+          cd /tmp/bundle
+          npm init -y
+          npm install express@4.19.2
+          tar -czf $GITHUB_WORKSPACE/app/src/main/assets/node_modules.tar.gz node_modules
+          cd $GITHUB_WORKSPACE
+
           echo "=== BIN ==="
-          ls -lh app/src/main/assets/bin/ || true
+          ls -lh app/src/main/assets/node app/src/main/assets/yt-dlp app/src/main/assets/bin/ || true
+          echo "=== NODE_MODULES TAR ==="
+          ls -lh app/src/main/assets/node_modules.tar.gz || echo "NO TAR"
           echo "=== SERVERS ==="
           ls -lh app/src/main/assets/server_*.js || echo "NO SERVERS - Check app/src/main/assets/ folder"
           echo "=== HTMLs ==="
