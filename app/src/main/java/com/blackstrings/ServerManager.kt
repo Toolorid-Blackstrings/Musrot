@@ -34,24 +34,31 @@ object ServerManager {
         try {
             val intent = Intent(context, ServerService::class.java)
             context.startService(intent)
-        } catch (e: Exception) { e.printStackTrace() }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
         try {
             val request = OneTimeWorkRequestBuilder<UpdateWorker>().build()
             WorkManager.getInstance(context).enqueue(request)
-        } catch (e: Exception) { e.printStackTrace() }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     fun startAll() {
         appContext?.let { startAll(it) }
     }
 
-    // --- restartOne : all overloads ---
-
     private fun doRestart(context: Context?) {
         val ctx = context ?: appContext ?: return
-        try { ctx.stopService(Intent(ctx, ServerService::class.java)) } catch (e: Exception) {}
+        try {
+            ctx.stopService(Intent(ctx, ServerService::class.java))
+        } catch (e: Exception) {
+        }
         startAll(ctx)
     }
+
+    // --- restartOne : all overloads ---
 
     fun restartOne() {
         doRestart(null)
@@ -77,11 +84,22 @@ object ServerManager {
         doRestart(context)
     }
 
+    fun restartOne(context: Context?, name: String, code: Int) {
+        doRestart(context)
+    }
+
     fun restartOne(context: Context?, name: String, force: Boolean) {
         doRestart(context)
     }
 
-    fun stopAll(context: Context) {
-        try { context.stopService(Intent(context, ServerService::class.java)) } catch (e: Exception) {}
+    fun restartOne(context: Context?, id: Int, code: Int) {
+        doRestart(context)
     }
-}
+
+    fun stopAll(context: Context) {
+        try {
+            context.stopService(Intent(context, ServerService::class.java))
+        } catch (e: Exception) {
+        }
+    }
+} 
