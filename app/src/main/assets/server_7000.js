@@ -6,7 +6,7 @@ const { exec } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const app = express();
-const PORT = 7000;
+const PORT = process.env.PORT || 7000; 
 const DL_DIR = "/sdcard/Download/BlackStrings";
 
 if(!fs.existsSync(DL_DIR)) fs.mkdirSync(DL_DIR, {recursive:true});
