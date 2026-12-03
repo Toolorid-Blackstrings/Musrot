@@ -8,38 +8,43 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.ServerSocket
-import java.net.Socket
+import java.io.*
+import java.net.URL
+import java.util.zip.GZIPInputStream
 
 class ServerService : Service() {
 
+    private val processes = mutableListOf<Process>()
     @Volatile private var running = false
-    private val sockets = mutableListOf<ServerSocket>()
-    private val threads = mutableListOf<Thread>()
 
-    // ALL 5 SERVERS
-    private val ports = listOf(3000, 4000, 4002, 5001, 7000)
+    // Your real servers - no change
+    private val servers = listOf(
+        "server_3000.js" to 3000,
+        "server_4000.js" to 4000,
+        "server_4002.js" to 4002,
+        "server_5001.js" to 5001,
+        "server_7000.js" to 7000
+    )
+
+    // Node for Android ARM64 - works on all new phones
+    private val NODE_URL = "https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-arm64.tar.gz"
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        try { startForegroundNotification() } catch (e: Exception) { e.printStackTrace() }
+        try { startForegroundNotification() } catch (e: Exception) {}
     }
 
     private fun startForegroundNotification() {
         val channelId = "server_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(channelId, "BlackStrings Servers", NotificationManager.IMPORTANCE_LOW)
-            val nm = getSystemService(NotificationManager::class.java)
-            try { nm?.createNotificationChannel(ch) } catch (e: Exception) {}
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
         val notif: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("BlackStrings")
-            .setContentText("All 5 servers running")
+            .setContentText("Starting Node servers...")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
@@ -47,102 +52,117 @@ class ServerService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-        // NEVER call ServerManager.startAll() here - that was the crash loop
         if (!running) {
             running = true
-            for (port in ports) {
-                val t = Thread { runOneServer(port) }
-                t.isDaemon = true
-                threads.add(t)
-                t.start()
-            }
+            Thread { try { startAllNodeServers() } catch (e: Exception) { e.printStackTrace() } }.start()
         }
         return START_STICKY
     }
 
-    private fun runOneServer(port: Int) {
-        try {
-            val ss = ServerSocket(port)
-            synchronized(sockets) { sockets.add(ss) }
-            while (running) {
-                try {
-                    val client = ss.accept()
-                    // Each request in its own thread, so search never blocks other servers
-                    val ct = Thread { handleClient(client, port) }
-                    ct.isDaemon = true
-                    ct.start()
-                } catch (e: Exception) {
-                    if (!running) break
+    private fun startAllNodeServers() {
+        val dir = File(filesDir, "servers")
+        if (!dir.exists()) dir.mkdirs()
+        val nodeFile = File(dir, "node")
+
+        // STEP 1 - Download Node if not there (only first time)
+        if (!nodeFile.exists() || nodeFile.length() < 1000000) {
+            try {
+                android.util.Log.i("ServerService", "Downloading Node...")
+                val tmpGz = File(dir, "node.tar.gz")
+                URL(NODE_URL).openStream().use { input ->
+                    FileOutputStream(tmpGz).use { out -> input.copyTo(out) }
                 }
+                // Extract only bin/node from tar.gz
+                extractNodeBinary(tmpGz, nodeFile)
+                tmpGz.delete()
+                Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
+                android.util.Log.i("ServerService", "Node ready: ${nodeFile.length()}")
+            } catch (e: Exception) {
+                e.printStackTrace()
+                android.util.Log.e("ServerService", "Node download failed: ${e.message}")
+                return
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            // Port already in use - don't crash, just skip
         }
-    }
 
-    private fun handleClient(client: Socket, port: Int) {
-        try {
-            client.soTimeout = 10000
-            val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-            val out = PrintWriter(client.getOutputStream(), true)
-            val requestLine = try { reader.readLine() } catch (e: Exception) { "" } ?: ""
-            // Read headers until blank line - MUST do this or WebView hangs
+        // STEP 2 - Run all 5 real servers
+        for ((jsName, port) in servers) {
             try {
-                var line: String?
-                do { line = reader.readLine() } while (line != null && line.isNotEmpty())
-            } catch (e: Exception) {}
+                // Your server files come from UpdateWorker -> files/html/
+                // Fallback to files/servers/ if you put them there
+                val fromUpdate = File(filesDir, "html/$jsName")
+                val jsFile = File(dir, jsName)
+                if (fromUpdate.exists()) fromUpdate.copyTo(jsFile, overwrite = true)
+                if (!jsFile.exists()) {
+                    android.util.Log.e("ServerService", "Missing $jsName, skip $port")
+                    continue
+                }
 
-            val body = getResponseFor(port, requestLine)
-            val bytes = body.toByteArray(Charsets.UTF_8)
-
-            try {
-                out.print("HTTP/1.1 200 OK\r\n")
-                out.print("Content-Type: application/json\r\n")
-                out.print("Access-Control-Allow-Origin: *\r\n")
-                out.print("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-                out.print("Content-Length: ${bytes.size}\r\n")
-                out.print("Connection: close\r\n\r\n")
-                out.flush()
-                client.getOutputStream().write(bytes)
-                client.getOutputStream().flush()
+                val pb = ProcessBuilder(nodeFile.absolutePath, jsFile.absolutePath)
+                pb.directory(dir)
+                pb.environment()["PORT"] = port.toString()
+                pb.environment()["NODE_ENV"] = "production"
+                pb.redirectErrorStream(true)
+                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(File(dir, "$jsName.log")))
+                val proc = pb.start()
+                synchronized(processes) { processes.add(proc) }
+                android.util.Log.i("ServerService", "Node $jsName on $port started")
             } catch (e: Exception) { e.printStackTrace() }
-
-            try { client.close() } catch (e: Exception) {}
-        } catch (e: Exception) {
-            // NEVER let a search crash the whole app
-            e.printStackTrace()
-            try { client.close() } catch (e2: Exception) {}
         }
     }
 
-    private fun getResponseFor(port: Int, requestLine: String): String {
-        return try {
-            when (port) {
-                3000 -> {
-                    // SEARCH server
-                    if (requestLine.contains("/search")) """{"status":"online","port":3000,"results":[]}"""
-                    else """{"status":"online","port":3000}"""
+    // Simple TAR.GZ extractor - only extracts bin/node
+    private fun extractNodeBinary(tarGz: File, outNode: File) {
+        GZIPInputStream(FileInputStream(tarGz)).use { gz ->
+            val buf = ByteArray(512)
+            while (true) {
+                var read = 0
+                while (read < 512) {
+                    val r = gz.read(buf, read, 512 - read)
+                    if (r == -1) return
+                    read += r
                 }
-                4000 -> """{"status":"online","port":4000}"""
-                4002 -> """{"status":"online","port":4002}"""
-                5001 -> """{"status":"online","port":5001}"""
-                7000 -> """{"status":"online","port":7000}"""
-                else -> """{"status":"online","port":$port}"""
+                if (buf.all { it == 0.toByte() }) break
+                val name = String(buf, 0, 100).trimEnd('\u0000')
+                val sizeStr = String(buf, 124, 12).trimEnd('\u0000').trim()
+                val size = if (sizeStr.isEmpty()) 0L else sizeStr.toLong(8)
+                val type = buf[156]
+                if (type == '0'.code.toByte() || type == 0.toByte()) {
+                    if (name.endsWith("bin/node")) {
+                        FileOutputStream(outNode).use { out ->
+                            var remaining = size
+                            val data = ByteArray(8192)
+                            while (remaining > 0) {
+                                val toRead = minOf(data.size.toLong(), remaining).toInt()
+                                val n = gz.read(data, 0, toRead)
+                                if (n == -1) break
+                                out.write(data, 0, n)
+                                remaining -= n
+                            }
+                            // skip padding to 512
+                            val pad = (512 - (size % 512)) % 512
+                            if (pad > 0) gz.skip(pad)
+                        }
+                        return
+                    } else {
+                        // skip file data
+                        var remaining = size + (512 - (size % 512)) % 512
+                        while (remaining > 0) {
+                            val skipped = gz.skip(remaining)
+                            if (skipped <= 0) break
+                            remaining -= skipped
+                        }
+                    }
+                }
             }
-        } catch (e: Exception) {
-            """{"status":"online","port":$port,"results":[]}"""
         }
     }
 
     override fun onDestroy() {
         running = false
-        try {
-            synchronized(sockets) {
-                for (s in sockets) { try { s.close() } catch (e: Exception) {} }
-                sockets.clear()
-            }
-        } catch (e: Exception) {}
+        synchronized(processes) {
+            for (p in processes) { try { p.destroy() } catch (e: Exception) {} }
+            processes.clear()
+        }
         super.onDestroy()
     }
 }
