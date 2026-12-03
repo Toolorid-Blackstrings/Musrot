@@ -26,4 +26,9 @@ dependencies {
   implementation 'androidx.appcompat:appcompat:1.6.1'
   implementation 'androidx.work:work-runtime-ktx:2.9.0'
     implementation 'androidx.media3:media3-exoplayer:1.2.1'
-} 
+}  
+ packaging {
+    resources {
+      excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE', 'META-INF/LICENSE.txt', 'META-INF/NOTICE', 'META-INF/NOTICE.txt']
+    }
+  }
