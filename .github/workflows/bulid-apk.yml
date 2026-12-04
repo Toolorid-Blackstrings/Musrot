@@ -31,28 +31,25 @@ jobs:
 
           echo "=== 1. List Termux Node files ==="
           curl -fL "https://packages.termux.dev/apt/termux-main/pool/main/n/nodejs/" -o /tmp/list.html
-          cat /tmp/list.html | grep -o 'nodejs_[0-9][^"]*_aarch64.deb' | sort -V | tail -20
           NODE_FILE=$(grep -o 'nodejs_[0-9][^"]*_aarch64.deb' /tmp/list.html | sort -V | tail -1)
           echo "Picked: $NODE_FILE"
           if [ -z "$NODE_FILE" ]; then
-            echo "List failed, using fallback"
-            NODE_FILE="nodejs_22.14.0_aarch64.deb"
+            NODE_FILE="nodejs_26.14.0_aarch64.deb"
+            echo "Fallback: $NODE_FILE"
           fi
 
           echo "=== 2. Download Node deb ==="
           curl -fL "https://packages.termux.dev/apt/termux-main/pool/main/n/nodejs/$NODE_FILE" -o /tmp/nodejs.deb
           ls -lh /tmp/nodejs.deb
 
-          echo "=== 3. Extract Node + Libs ==="
+          echo "=== 3. Extract Node ==="
           cd /tmp/termux-node
           ar x /tmp/nodejs.deb
           tar -xf data.tar.xz
-          ls -R data | head -n 50
           cp data/data/com.termux/files/usr/bin/node "$ASSETS/node"
           chmod 755 "$ASSETS/node"
-          cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" || true
+          cp data/data/com.termux/files/usr/lib/*.so "$ASSETS/termux-lib/" 2>/dev/null || echo "No extra libs - Node is standalone, skipping"
           ls -lh "$ASSETS/node"
-          ls -lh "$ASSETS/termux-lib/" | head -20
           file "$ASSETS/node"
 
           echo "=== 4. yt-dlp ==="
@@ -61,18 +58,18 @@ jobs:
           cp "$ASSETS/yt-dlp" "$ASSETS/bin/yt-dlp"
           chmod 755 "$ASSETS/bin/yt-dlp"
 
-          echo "=== 5. 【entity-Express¦canonical_name=Express】 ==="
+          echo "=== 5. Express ==="
           rm -rf /tmp/blackstrings-bundle
           mkdir -p /tmp/blackstrings-bundle
           cd /tmp/blackstrings-bundle
           npm init -y >/dev/null
-          npm install --omit=dev 【entity-express¦canonical_name=Express】@4.19.2
+          npm install --omit=dev express@4.19.2
           tar -czf "$ASSETS/node_modules.tar.gz" node_modules
           cd "$GITHUB_WORKSPACE"
 
           echo "=== CHECK ==="
           ls -lh "$ASSETS/node" "$ASSETS/yt-dlp" "$ASSETS/node_modules.tar.gz"
-          ls -lh "$ASSETS"/server_*.js || echo "No server_*.js in assets - check repo!"
+          ls -lh "$ASSETS"/server_*.js || echo "No server files in assets"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
